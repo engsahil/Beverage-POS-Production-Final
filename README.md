@@ -22,7 +22,7 @@ A simple, reliable, installable (PWA) beverage point of sale.
 | Daily Records | Sales, orders, purchases, cash/card/other, discounts — by business date |
 | Reports | Daily sales, date range, by cashier, product sales, purchase summary, inventory summary — CSV export + copyable text summary |
 | Users | Admin manages cashiers/admins (create, enable/disable, reset password). Last admin is protected |
-| Settings | Business name, currency label, business timezone, receipt footer, manual CSV export |
+| Settings | Business name, currency label, business timezone, receipt footer, manual CSV export, scoped test-data cleanup, **Clear All Data** (full operational reset) |
 | PWA | Web app manifest, service worker (app-shell caching only), install button when the browser offers it, standalone display |
 
 **Deliberately omitted** (kept out to stay simple, safe and cheap to host):
@@ -146,6 +146,21 @@ on each product; search matches name **or** barcode. No camera/hardware SDK.
 
 Use **Neon's own backup/PITR features** for real backups. The CSV exports in
 Settings are convenient working copies, not a disaster-recovery backup.
+
+### Starting fresh (Clear All Data)
+
+Settings → **Clear All Data** returns the app to a brand-new, zero-data state.
+It permanently deletes every operational record — products, categories, sizes
+and stock, stock movements, customers and their credit ledger, sales and sale
+items, purchases, purchase items and vendor payments, vendors, expenses, vendor
+claims and cashier shifts — inside one database transaction, then restarts the
+id sequences so the next record starts at 1.
+
+User accounts, passwords, cashier permissions, sessions, the business profile,
+logo, timezone, receipt footer and sales goals are left exactly as they are.
+The action is admin-only, needs the typed phrase `CLEAR ALL DATA` plus the
+administrator's own password, and is protected by an advisory lock so it cannot
+run twice at the same time. It cannot be undone: take a backup first.
 
 ## Project structure
 

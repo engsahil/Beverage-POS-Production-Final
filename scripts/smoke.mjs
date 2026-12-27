@@ -886,6 +886,67 @@ async function main() {
   r = await call(admin, '/api/data/clear', { method: 'POST', body: { operation: 'expenses', before: tomorrow, confirm: 'DELETE' } });
   check('clear expenses before tomorrow', r.status === 200 && num(r.data?.data?.deleted) === 1);
 
+  // ============ CLEAR ALL DATA (full operational reset) ============
+  console.log('\nCLEAR ALL DATA');
+  const phrase = 'CLEAR ALL DATA';
+
+  r = await call(anon, '/api/data/reset');
+  check('clear-all summary requires a session (401)', r.status === 401);
+  r = await call(cashier, '/api/data/reset');
+  check('clear-all summary is admin-only (403)', r.status === 403);
+  r = await call(admin, '/api/data/reset');
+  check('clear-all summary counts the operational records', r.status === 200 && num(r.data?.data?.total) > 0, JSON.stringify(r.data?.data?.total));
+  check('clear-all summary covers every operational table', (r.data?.data?.rows || []).length === 15);
+
+  r = await call(cashier, '/api/data/reset', { method: 'POST', body: { confirm: phrase, password: 'Cashier123' } });
+  check('clear-all is admin-only (403)', r.status === 403);
+  r = await call(admin, '/api/data/reset', { method: 'POST', body: { confirm: 'DELETE EVERYTHING', password: 'Admin123' } });
+  check('clear-all requires the exact confirmation phrase', r.status === 400);
+  r = await call(admin, '/api/data/reset', { method: 'POST', body: { confirm: phrase } });
+  check('clear-all requires the password field', r.status === 400);
+  r = await call(admin, '/api/data/reset', { method: 'POST', body: { confirm: phrase, password: 'wrong' } });
+  check('clear-all rejects a wrong administrator password', r.status === 403);
+  r = await call(admin, '/api/products');
+  check('rejected confirmations delete nothing', (r.data?.data?.products || []).length > 0);
+
+  const resetRes = await call(admin, '/api/data/reset', { method: 'POST', body: { confirm: phrase, password: 'Admin123' } });
+  check('clear-all succeeds for an admin', resetRes.status === 200 && num(resetRes.data?.data?.deleted) > 0, resetRes.data?.error);
+  check('clear-all reports the per-table deletions', (resetRes.data?.data?.tables || []).length === 15);
+  check('clear-all keeps the user accounts', num(resetRes.data?.data?.preserved?.users) >= 2, JSON.stringify(resetRes.data?.data?.preserved));
+
+  for (const [path, key] of [
+    ['/api/products', 'products'], ['/api/categories', 'categories'], ['/api/customers', 'customers'],
+    ['/api/vendors', 'vendors'], ['/api/sales', 'sales'], ['/api/purchases', 'purchases'],
+    ['/api/expenses', 'expenses'], ['/api/shifts', 'shifts'], ['/api/claims', 'claims'],
+  ]) {
+    r = await call(admin, path);
+    check(`${path} is empty after clear-all`, r.status === 200 && (r.data?.data?.[key] || []).length === 0);
+  }
+  r = await call(admin, `/api/stock-movements?productId=${waterId}`);
+  check('stock movements are empty after clear-all', r.status === 200 && (r.data?.data?.movements || []).length === 0);
+
+  r = await call(admin, '/api/dashboard');
+  check('dashboard reads zero after clear-all',
+    num(r.data?.data?.today?.orders) === 0 && num(r.data?.data?.today?.sales) === 0 &&
+    num(r.data?.data?.inventory?.products) === 0 && num(r.data?.data?.inventory?.stock_value) === 0 &&
+    (r.data?.data?.recentSales || []).length === 0);
+  r = await call(admin, '/api/reports/inventory');
+  check('inventory report is empty after clear-all', r.status === 200 && (r.data?.data?.rows || []).length === 0);
+  r = await call(admin, '/api/finance/accounts');
+  check('finance accounts load on an empty database', r.status === 200);
+
+  r = await call(admin, '/api/account');
+  check('admin session survives clear-all', r.status === 200 && r.data?.data?.role === 'admin');
+  r = await call(admin, '/api/users');
+  check('user accounts survive clear-all', r.status === 200 && (r.data?.data?.users || []).length >= 2);
+  r = await call(admin, '/api/settings');
+  check('business settings survive clear-all', r.status === 200 && Boolean(r.data?.data?.business_name));
+
+  r = await call(admin, '/api/data/reset', { method: 'POST', body: { confirm: phrase, password: 'Admin123' } });
+  check('a second clear-all deletes nothing (idempotent)', r.status === 200 && num(r.data?.data?.deleted) === 0);
+  r = await call(admin, '/api/products', { method: 'POST', body: { name: 'Fresh Start Bottle', price: 10, cost: 5, stock: 1 } });
+  check('catalogue can be rebuilt after clear-all (ids restart at 1)', r.status === 201 && num(r.data?.data?.id) === 1, JSON.stringify(r.data));
+
   // ============ SUMMARY ============
   console.log(`\n${'='.repeat(50)}`);
   console.log(`RESULT: ${pass} passed, ${fail} failed`);

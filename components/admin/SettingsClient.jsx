@@ -1,13 +1,17 @@
 'use client';
-// Settings: business profile, my account, local CSV export/import and
-// scoped test-data clearing. All data operations are explicit and
-// transactional on the server side.
+// Settings: business profile, my account, local CSV export/import,
+// scoped test-data clearing and the full operational data reset.
+// All data operations are explicit and transactional on the server side.
 import { useRef, useState } from 'react';
 import { api, downloadCsv } from '@/lib/api-client';
 import { formatMoney, storeDateStr } from '@/lib/format';
 import { useToast } from '@/components/Toast';
-import { Button, Card, Input, Select, PageHeader } from '@/components/ui';
-import { IconUpload, IconTrash } from '@/components/icons';
+import { Button, Card, Input, Modal, Select, PageHeader } from '@/components/ui';
+import { IconAlert, IconCheck, IconUpload, IconTrash } from '@/components/icons';
+
+// Must match CLEAR_ALL_CONFIRMATION in lib/data-reset.js (checked again
+// on the server, so the UI text alone can never trigger a reset).
+const RESET_PHRASE = 'CLEAR ALL DATA';
 
 const TIMEZONES = [
   'Asia/Karachi',
@@ -65,6 +69,17 @@ export default function SettingsClient({ user, initial }) {
   const [clearConfirm, setClearConfirm] = useState('');
   const [clearBusy, setClearBusy] = useState(false);
   const [clearResult, setClearResult] = useState(null);
+
+  // Clear All Data (full operational reset)
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetStep, setResetStep] = useState(1);
+  const [resetSummary, setResetSummary] = useState(null); // { rows, total }
+  const [resetSummaryBusy, setResetSummaryBusy] = useState(false);
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetError, setResetError] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetDone, setResetDone] = useState(null); // { deleted, tables }
 
   async function saveBusiness(e) {
     e.preventDefault();
@@ -335,6 +350,69 @@ export default function SettingsClient({ user, initial }) {
     }
   }
 
+  // ---- clear all data (full operational reset) ----
+  function closeReset() {
+    setResetOpen(false);
+    setResetStep(1);
+    setResetSummary(null);
+    setResetConfirm('');
+    setResetPassword('');
+    setResetError('');
+    setResetSummaryBusy(false);
+  }
+
+  async function openReset() {
+    if (resetBusy) return;
+    setResetOpen(true);
+    setResetStep(1);
+    setResetConfirm('');
+    setResetPassword('');
+    setResetError('');
+    setResetSummary(null);
+    setResetSummaryBusy(true);
+    try {
+      // Always counted fresh: what is shown must be what gets deleted.
+      setResetSummary(await api('/api/data/reset', { fresh: true }));
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      setResetSummaryBusy(false);
+    }
+  }
+
+  async function runReset() {
+    if (resetBusy) return;
+    if (resetConfirm !== RESET_PHRASE) {
+      setResetError(`Type ${RESET_PHRASE} exactly to confirm.`);
+      return;
+    }
+    if (!resetPassword) {
+      setResetError('Enter your administrator password.');
+      return;
+    }
+    setResetBusy(true);
+    setResetError('');
+    try {
+      const d = await api('/api/data/reset', {
+        method: 'POST',
+        body: { confirm: RESET_PHRASE, password: resetPassword },
+      });
+      setResetDone(d);
+      closeReset();
+      toast(
+        d.deleted > 0
+          ? `All operational data cleared (${d.deleted.toLocaleString()} records deleted).`
+          : 'All operational data is already clear.'
+      );
+    } catch (err) {
+      // Keep the dialog open so the administrator can retry or cancel.
+      setResetError(err.message);
+      toast(err.message, 'error');
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
   return (
     <div className="p-6 max-w-3xl">
       <PageHeader title="Settings" sub="Business profile, your account, local data import/export and test-data clearing" />
@@ -525,6 +603,45 @@ export default function SettingsClient({ user, initial }) {
         </div>
       </Card>
 
+      <Card title="Clear All Data" className="mb-4">
+        <div className="p-4 space-y-3.5">
+          <p className="text-xs text-stone-500 leading-relaxed">
+            Returns the app to a brand-new, zero-data state: every product, category, stock
+            movement, customer, credit entry, sale, purchase, vendor, vendor payment, claim, expense
+            and shift is permanently deleted, and the dashboard, reports, inventory and balances
+            start again from zero.
+          </p>
+          <p className="text-xs text-stone-500 leading-relaxed">
+            <span className="font-medium text-stone-700">Kept untouched:</span> user accounts and
+            passwords, cashier permissions, business name, logo, currency, timezone, receipt footer
+            and sales goals. This cannot be undone — export a local backup above first.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="danger" size="sm" onClick={openReset} disabled={resetBusy}>
+              <IconTrash className="w-3.5 h-3.5" /> Clear All Data…
+            </Button>
+            <span className="text-[11px] text-stone-400">
+              Two-step confirmation · your administrator password is required.
+            </span>
+          </div>
+          {resetDone && (
+            <div className="flex items-start gap-2 rounded-md border border-brand/30 bg-brand/5 p-3">
+              <IconCheck className="w-4 h-4 text-brand-deep mt-0.5 shrink-0" />
+              <div className="text-xs leading-relaxed text-stone-600">
+                <p className="text-sm font-medium text-stone-800">
+                  All operational data cleared — {resetDone.deleted.toLocaleString()}{' '}
+                  {resetDone.deleted === 1 ? 'record' : 'records'} deleted.
+                </p>
+                <p className="mt-0.5">
+                  Dashboard, reports, inventory and balances now start from zero. Your accounts,
+                  permissions, business profile, logo and settings were not touched.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
+
       <Card title="Getting Started Guide">
         <div className="p-4">
           <Button
@@ -536,6 +653,134 @@ export default function SettingsClient({ user, initial }) {
           </Button>
         </div>
       </Card>
+
+      {resetOpen && (
+        <Modal
+          title={resetStep === 1 ? 'Clear All Data' : 'Final confirmation'}
+          onClose={() => {
+            // Locked while the server is working: no closing mid-reset.
+            if (!resetBusy) closeReset();
+          }}
+          footer={
+            resetStep === 1 ? (
+              <>
+                <Button variant="secondary" size="sm" onClick={closeReset}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => setResetStep(2)}
+                  disabled={resetSummaryBusy || !resetSummary || resetSummary.total === 0}
+                >
+                  Continue
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setResetError('');
+                    setResetStep(1);
+                  }}
+                  disabled={resetBusy}
+                >
+                  Back
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={runReset}
+                  loading={resetBusy}
+                  disabled={resetConfirm !== RESET_PHRASE || !resetPassword}
+                >
+                  Permanently Clear All Data
+                </Button>
+              </>
+            )
+          }
+        >
+          {resetStep === 1 ? (
+            <div className="space-y-3.5">
+              <div className="flex items-start gap-2 rounded-md border border-danger/30 bg-danger/5 p-3">
+                <IconAlert className="w-4 h-4 text-danger mt-0.5 shrink-0" />
+                <p className="text-sm text-stone-700 leading-relaxed">
+                  This permanently deletes every operational record in the database.{' '}
+                  <span className="font-medium">It cannot be undone.</span>
+                </p>
+              </div>
+              {resetSummaryBusy && <p className="text-sm text-stone-500">Counting records…</p>}
+              {!resetSummaryBusy && resetSummary && resetSummary.total === 0 && (
+                <p className="text-sm text-stone-600">
+                  There is no operational data left to clear — the app is already empty.
+                </p>
+              )}
+              {!resetSummaryBusy && resetSummary && resetSummary.total > 0 && (
+                <>
+                  <div className="max-h-52 overflow-y-auto rounded-md border border-line divide-y divide-line">
+                    {resetSummary.rows
+                      .filter((r) => r.count > 0)
+                      .map((r) => (
+                        <div
+                          key={r.table}
+                          className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm"
+                        >
+                          <span className="text-stone-600">{r.label}</span>
+                          <span className="font-medium tabular-nums text-stone-800">
+                            {r.count.toLocaleString()}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                  <p className="text-xs text-stone-500">
+                    {resetSummary.total.toLocaleString()} records in total will be deleted.
+                  </p>
+                </>
+              )}
+              <p className="text-xs text-stone-500 leading-relaxed">
+                Kept: user accounts and passwords, cashier permissions, business name, logo,
+                currency, timezone, receipt footer and sales goals. If you may need this data,
+                download the CSV exports above first.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              <p className="text-sm text-stone-600 leading-relaxed">
+                Type <span className="font-semibold text-stone-800">{RESET_PHRASE}</span> and enter
+                your administrator password to permanently delete every operational record.
+              </p>
+              <Input
+                label="Confirmation"
+                value={resetConfirm}
+                onChange={(e) => {
+                  setResetConfirm(e.target.value);
+                  if (resetError) setResetError('');
+                }}
+                placeholder={RESET_PHRASE}
+                autoComplete="off"
+                disabled={resetBusy}
+              />
+              <Input
+                label="Administrator password"
+                type="password"
+                value={resetPassword}
+                onChange={(e) => {
+                  setResetPassword(e.target.value);
+                  if (resetError) setResetError('');
+                }}
+                autoComplete="current-password"
+                disabled={resetBusy}
+              />
+              {resetError && <p className="text-sm text-red-700">{resetError}</p>}
+              <p className="text-[11px] text-stone-400">
+                The reset runs as one transaction. If anything fails, no data is changed.
+              </p>
+            </div>
+          )}
+        </Modal>
+      )}
     </div>
   );
 }
